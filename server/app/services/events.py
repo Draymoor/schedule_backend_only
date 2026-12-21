@@ -76,11 +76,13 @@ def create(db: Session, organizer: User, body) -> dict:
         raise ApiError(409, 'Время пересекается с другим мероприятием в этой аудитории')
 
     event = Event(
-        id=str(uuid.uuid4()), date=clean['date'], room_id=clean['roomId'], title=clean['title'],
+        id=str(uuid.uuid4()), date=schedule.parse_date(clean['date']),
+        room_id=clean['roomId'], title=clean['title'],
         start_time=clean['startTime'], end_time=clean['endTime'],
         owner_id=responsible.id, responsible=responsible.name,
     )
     db.add(event)
+    db.flush()
     data = schedule.event_dict(event)
     db.add(OrganizerEventCreation(
         organizer_id=organizer.id, request_id=request_id, body_json=body, result_json=data))
@@ -161,7 +163,6 @@ def cancel(db: Session, event_id: str, body) -> dict:
         raise ApiError(404, 'Мероприятие не найдено')
     if not isinstance(body, dict) or 'original' not in body:
         raise ApiError(400, 'original is required')
-
     original, error = validate_slot(body['original'], need_title=True)
     if error:
         raise ApiError(400, error)

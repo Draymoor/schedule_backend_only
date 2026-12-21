@@ -1,4 +1,3 @@
-# Перенос mocks/booking-batch.test.ts.
 import pytest
 
 from .conftest import DEMO_DATE, TEST_DATABASE_URL, Server, login, shift_date, week_start
@@ -77,6 +76,8 @@ async def test_invalid_submissions_leave_bookings_unchanged_and_request_id_reusa
         {**INPUT, 'slots': [SLOT, {**SLOT, 'roomId': 'missing'}]},
         {**INPUT, 'slots': [SLOT, {**SLOT, 'date': '2027-02-29'}]},
         {**INPUT, 'slots': [SLOT, {**SLOT, 'startTime': '23:50', 'endTime': '24:00'}]},
+        {**INPUT, 'slots': [None]},
+        {**INPUT, 'slots': ['строка']},
     ]:
         response = await server.post(URL, cookies=cookies, json=payload)
         assert response.status_code == 400, payload
@@ -117,8 +118,6 @@ async def test_retries_return_original_result_scoped_to_user(server):
 
 
 async def test_retries_are_scoped_to_server_instance(server, tmp_path):
-    # request-identifiers хранятся в памяти процесса: после «рестарта» (свежая
-    # копия БД) повторный запрос с тем же requestId обрабатывается заново.
     from server.app.main import create_app
     from server.seed import seed_all
     from .conftest import Server, clear_database

@@ -38,7 +38,7 @@ def logout(db: Session, session_id: str | None) -> None:
 
 def check_login_schema(body) -> None:
     # Пустые/отсутствующие поля логина или пароля — 400.
-    if not isinstance(body, dict):
+    if body is None:
         raise ApiError(400, 'Body must be an object')
     for field in ('login', 'password'):
         value = body.get(field)

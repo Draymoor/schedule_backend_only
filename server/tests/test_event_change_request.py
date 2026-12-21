@@ -1,4 +1,3 @@
-# Перенос mocks/event-change-request.test.ts.
 import pytest
 
 from .conftest import DEMO_DATE, login, publication_item, week_start
@@ -63,6 +62,7 @@ async def test_change_request_requires_one_slot_and_nonempty_id(server):
     for invalid in [
         {'replacesEventId': ''}, {'replacesEventId': ' '}, {'replacesEventId': None}, {'replacesEventId': 123},
         {'slots': []}, {'slots': [SLOT, {**SLOT, 'roomId': 'a102'}]},
+        {'slots': [None]}, {'slots': ['строка']},
     ]:
         response = await server.post(BOOKINGS_URL, cookies=cookies, json={**INPUT, **invalid})
         assert response.status_code == 400, invalid

@@ -4,6 +4,7 @@ import json
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import sessionmaker
@@ -54,6 +55,13 @@ def create_app(database_url: str | None = None, seed: bool = False,
     @app.exception_handler(HTTPException)
     async def http_exception(request: Request, exc: HTTPException):
         return JSONResponse({'message': exc.detail}, status_code=exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_handler(request: Request, exc: RequestValidationError):
+        # Pydantic-проверка формы тела: в том же формате, что и ApiError: {"message": detail}.
+        first = exc.errors()[0] if exc.errors() else {}
+        detail = first.get('msg', 'Некорректные данные запроса')
+        return JSONResponse({'message': detail}, status_code=400)
 
     def get_db_session():
         db = Session()

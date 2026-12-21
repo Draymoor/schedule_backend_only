@@ -1,7 +1,8 @@
 import os
 
 DATABASE_URL = os.environ.get('DATABASE_URL', 'postgresql+psycopg://postgres@127.0.0.1:5432/schedule')
-DATABASE_TEST_URL = os.environ.get('DATABASE_TEST_URL', DATABASE_URL)
+# Обязательная для тестов; БД не должна совпадать с основной.
+DATABASE_TEST_URL = os.environ.get('DATABASE_TEST_URL')
 
 CORS_ORIGINS = [origin.strip() for origin in os.environ.get(
     'CORS_ORIGINS',

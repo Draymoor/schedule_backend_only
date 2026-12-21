@@ -1,4 +1,3 @@
-# Перенос mocks/event-creation.test.ts.
 from .conftest import DEMO_DATE, login, week_start
 
 ROUTE = '/api/organizer/events'
@@ -60,7 +59,8 @@ async def test_invalid_data_and_occupied_slots_preserve_schedule(server):
     before = await _read(server, url)
     for invalid in [
         {'requestId': ' '}, {'title': ''}, {'date': '2027-02-29'}, {'roomId': 'unknown'},
-        {'responsibleId': 'unknown'}, {'startTime': '24:00'}, {'endTime': '24:01'}, {'startTime': '23:46'},
+        {'responsibleId': 'unknown'}, {'responsibleId': 123}, {'responsibleId': None},
+        {'startTime': '24:00'}, {'endTime': '24:01'}, {'startTime': '23:46'},
     ]:
         result = await server.post(ROUTE, cookies=cookies, json={**INPUT, **invalid})
         assert result.status_code == 400, invalid

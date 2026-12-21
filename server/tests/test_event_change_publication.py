@@ -137,7 +137,7 @@ async def test_edited_or_removed_source_blocks_whole_batch(server):
         {'method': 'POST', 'url': url + '/cancel', 'payload': {'original': changes}},
     ]:
         modified = await state['server'].request(action['method'], action['url'],
-                                                 cookies=state['organizer'], json=action['payload'])
+                                                cookies=state['organizer'], json=action['payload'])
         assert modified.status_code == 200
         before = await schedule()
         conflict = await publish('stale', [STUDY, change])

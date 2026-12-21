@@ -115,3 +115,19 @@ async def test_ivan_sees_pending_slots_with_applicant(seeded_server):
     next_week = await seeded_server.get(f'{ROUTE}?weekStart={next_monday}', cookies=cookies)
     assert next_week.status_code == 200
     assert next_week.json() == [{**monday_bookings[1], 'applicantName': 'Иван Соколов'}]
+
+
+async def test_empty_week_returns_empty_list(seeded_server):
+    with seeded_server.app.state.Session() as db:
+        from server.app.models import Booking
+        for booking in db.query(Booking).all():
+            booking.status = 'confirmed'
+        db.commit()
+
+    cookies = await login(seeded_server, 'ivan')
+    response = await seeded_server.get(f'{ROUTE}?weekStart=2027-03-01', cookies=cookies)
+    assert response.status_code == 200
+    assert response.json() == []
+    count = await seeded_server.get(COUNT_URL, cookies=cookies)
+    assert count.status_code == 200
+    assert count.json()['count'] == 0

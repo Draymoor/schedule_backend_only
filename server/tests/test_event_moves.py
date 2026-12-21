@@ -1,4 +1,3 @@
-# Перенос mocks/event-moves.test.ts.
 from .conftest import DEMO_DATE, login, publication_item, shift_date, week_start
 
 REQUEST = {'method': 'POST', 'url': '/api/organizer/events/move'}
@@ -60,14 +59,18 @@ async def test_only_organizer_can_submit_moves(server):
     cookies = await login(server, 'ivan')
     for invalid in [
         {}, {**payload, 'requestId': ' '}, {**payload, 'items': []}, {**payload, 'items': [item, item]},
-        {**payload, 'items': [{**item, 'id': ' '}]}, {**payload, 'items': [{'id': item['id'], 'original': item['original']}]},
+        {**payload, 'items': [{**item, 'id': ' '}], 'status_code': 400}, {**payload, 'items': ['строка']},
+        {**payload, 'items': [{'id': 'unknown', 'original': item['original'], 'placement': item['placement']}],
+         'status_code': 404},
+        {**payload, 'items': [{'id': item['id'], 'original': item['original']}]},
         {**payload, 'items': [{'id': item['id'], 'placement': item['placement']}]},
         *[{'requestId': 'move', 'items': [{**item, 'placement': {**item['placement'], **change}}]}
           for change in [{'roomId': 'missing'}, {'date': '2027-02-29'}, {'startTime': '24:00'},
                          {'endTime': '09:40'}, {'endTime': '24:01'}]],
     ]:
+        expected = invalid.pop('status_code', 400)
         response = await server.post(REQUEST['url'], cookies=cookies, json=invalid)
-        assert response.status_code == 400, invalid
+        assert response.status_code == expected, invalid
 
     after = await _schedule(server)
     assert after == before

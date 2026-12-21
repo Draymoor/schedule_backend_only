@@ -87,13 +87,27 @@ def user_update(db: Session, user_id: str, body) -> dict:
         raise ApiError(404, 'Пользователь не найден')
     if not isinstance(body, dict):
         raise ApiError(400, 'Body must be an object')
+    db.get(User, user_id, with_for_update=True)
+    user = db.query(User).filter(User.id == user_id).populate_existing().one_or_none()
+    if user is None:
+        raise ApiError(404, 'Пользователь не найден')
+    # Сначала проверка типов: blocked - только логическое значение.
+    if 'blocked' in body and not isinstance(body['blocked'], bool):
+        raise ApiError(400, 'blocked должен быть логическим значением')
+    # Последний активный админ не блокируется; роль меняется только при другом активном админе.
+    blocking = body.get('blocked') is True
+    demoting = 'role' in body and body['role'] != user.role
+    if user.role == 'admin' and not user.blocked:
+        active_admins = db.query(User).filter(User.role == 'admin', User.blocked.is_(False)).count()
+        if blocking and active_admins <= 1:
+            raise ApiError(409, LAST_ADMIN_MESSAGE)
+        if demoting and active_admins < 2:
+            raise ApiError(409, LAST_ADMIN_MESSAGE)
     if 'role' in body:
         if body['role'] not in ('admin', 'user', 'organizer'):
             raise ApiError(400, 'Неизвестная роль')
         user.role = body['role']
     if 'blocked' in body:
-        if not isinstance(body['blocked'], bool):
-            raise ApiError(400, 'blocked должен быть логическим значением')
         user.blocked = body['blocked']
     db.commit()
     return _public(user)

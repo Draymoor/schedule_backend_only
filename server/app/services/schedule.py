@@ -4,10 +4,21 @@ from sqlalchemy.orm import Session
 from ..models import Booking, Event, User
 
 
+def parse_date(value):
+    # ISO-строка -> date; уже date остаётся date.
+    from datetime import date as Date
+    return value if isinstance(value, Date) else Date.fromisoformat(value)
+
+
+def iso_date(value) -> str:
+    # date или ISO-строка -> ISO-строка (значение до commit остаётся строкой).
+    return value.isoformat() if hasattr(value, 'isoformat') else value
+
+
 def event_dict(event: Event) -> dict:
     return {
         'id': event.id,
-        'date': event.date,
+        'date': iso_date(event.date),
         'roomId': event.room_id,
         'title': event.title,
         'startTime': event.start_time,
@@ -20,7 +31,7 @@ def event_dict(event: Event) -> dict:
 def booking_dict(booking: Booking) -> dict:
     data = {
         'id': booking.id,
-        'date': booking.date,
+        'date': iso_date(booking.date),
         'roomId': booking.room_id,
         'title': booking.title,
         'startTime': booking.start_time,
@@ -52,12 +63,12 @@ def find_event_booking(db: Session, event: Event):
 def apply_event_changes(db: Session, event: Event, changes: dict) -> None:
     booking = find_event_booking(db, event)
     if booking is not None:
-        booking.date = changes.get('date', booking.date)
+        booking.date = parse_date(changes.get('date', booking.date))
         booking.room_id = changes.get('roomId', booking.room_id)
         booking.title = changes.get('title', booking.title)
         booking.start_time = changes.get('startTime', booking.start_time)
         booking.end_time = changes.get('endTime', booking.end_time)
-    event.date = changes.get('date', event.date)
+    event.date = parse_date(changes.get('date', event.date))
     event.room_id = changes.get('roomId', event.room_id)
     event.title = changes.get('title', event.title)
     event.start_time = changes.get('startTime', event.start_time)

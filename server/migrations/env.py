@@ -1,7 +1,12 @@
+import os
+import sys
 from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+
+# Запуск из корня проекта: -c server/alembic.ini
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
 from server.app.config import DATABASE_URL
 from server.app.db import Base
@@ -11,7 +16,8 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option('sqlalchemy.url', DATABASE_URL)
+# TEST-URL приоритетнее: миграции тестов не должны трогать основную БД.
+config.set_main_option('sqlalchemy.url', os.environ.get('DATABASE_TEST_URL') or DATABASE_URL)
 target_metadata = Base.metadata
 
 

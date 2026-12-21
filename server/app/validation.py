@@ -21,11 +21,13 @@ def local_date(value: str) -> Date | None:
         return None
 
 
-def week_start(value: str) -> str | None:
-    d = local_date(value)
-    if d is None:
+def week_start(value) -> str | None:
+    # ISO-строка или date -> ISO-строка понедельника.
+    if not isinstance(value, Date):
+        value = local_date(value)
+    if value is None:
         return None
-    return (Date.fromordinal(d.toordinal() - d.weekday())).isoformat()
+    return (Date.fromordinal(value.toordinal() - value.weekday())).isoformat()
 
 
 def time_minutes(value) -> int | None:

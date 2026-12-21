@@ -12,6 +12,24 @@ from server.seed import DEMO_DATE, TOMORROW  # noqa: E402
 
 from server.app.config import DATABASE_TEST_URL as TEST_DATABASE_URL
 
+@pytest.fixture
+def migrated_app():
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+    engine = create_engine(TEST_DATABASE_URL)
+    with engine.begin() as conn:
+        conn.execute(text('DROP SCHEMA public CASCADE'))
+        conn.execute(text('CREATE SCHEMA public'))
+    engine.dispose()
+    ini = os.path.join(os.path.dirname(__file__), '..', 'alembic.ini')
+    cfg = Config(ini)
+    cfg.set_main_option('script_location', os.path.join(os.path.dirname(__file__), '..', 'migrations'))
+    command.upgrade(cfg, 'head')
+    app = create_app(TEST_DATABASE_URL, create_tables=False)
+    yield app
+    app.state.engine.dispose()
+
 
 def week_start(value: str) -> str:
     from datetime import date

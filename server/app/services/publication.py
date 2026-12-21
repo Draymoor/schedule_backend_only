@@ -41,7 +41,7 @@ def placement(db: Session, booking_id: str, body) -> dict:
     if fields_changed(schedule.booking_dict(booking), original):
         raise ApiError(409, 'Заявка изменилась. Обновите список заявок.')
 
-    booking.date = placement_slot['date']
+    booking.date = schedule.parse_date(placement_slot['date'])
     booking.room_id = placement_slot['roomId']
     booking.start_time = placement_slot['startTime']
     booking.end_time = placement_slot['endTime']
@@ -129,7 +129,7 @@ def publish(db: Session, organizer: User, body) -> dict:
     for booking, item, source in selected:
         if source is not None:
             prepared.append((booking, item, source, week_start(source.date), None))
-            source.date = item['placement']['date']
+            source.date = schedule.parse_date(item['placement']['date'])
             source.room_id = item['placement']['roomId']
             source.title = booking.title
             source.start_time = item['placement']['startTime']
@@ -137,7 +137,7 @@ def publish(db: Session, organizer: User, body) -> dict:
         else:
             import uuid
             event = Event(
-                id=str(uuid.uuid4()), date=item['placement']['date'],
+                id=str(uuid.uuid4()), date=schedule.parse_date(item['placement']['date']),
                 room_id=item['placement']['roomId'], title=booking.title,
                 start_time=item['placement']['startTime'], end_time=item['placement']['endTime'],
                 owner_id=owner_id_of(booking), responsible=owner_name(db, booking),
@@ -153,13 +153,17 @@ def publish(db: Session, organizer: User, body) -> dict:
             raise ApiError(409, 'Время публикации пересекается с другим мероприятием')
         occupied.append(data)
 
+    # FK bookings.event_id -> events: новые мероприятия должны существовать в БД
+    # до обновления заявок (иначе FK violation на UPDATE bookings).
+    db.flush()
+
     affected_weeks = {week_start(date)}
     for booking, item, source, source_week, event in prepared:
         if source is not None:
             affected_weeks.add(source_week)
             schedule.cancel_event_booking(db, source)
         target = event if event is not None else source
-        booking.date = item['placement']['date']
+        booking.date = schedule.parse_date(item['placement']['date'])
         booking.room_id = item['placement']['roomId']
         booking.start_time = item['placement']['startTime']
         booking.end_time = item['placement']['endTime']

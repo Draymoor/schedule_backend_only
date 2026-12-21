@@ -1,4 +1,3 @@
-# Перенос mocks/event-edit.test.ts.
 import pytest
 
 from .conftest import DEMO_DATE, Server, login, publication_item, shift_date, week_start
@@ -50,6 +49,10 @@ async def test_editing_requires_organizer_and_existing_event(server):
     cookies = await login(server, 'ivan')
     missing = await server.patch(f'{ROUTE}/missing', cookies=cookies, json=payload)
     assert missing.status_code == 404
+    for bad_changes in [{'original': {'title': original['title']}, 'changes': {**original, 'title': 'X'}},
+                        {'original': original, 'changes': {'title': ''}}]:
+        invalid = await server.patch(f'{ROUTE}/{LECTURE["id"]}', cookies=cookies, json=bad_changes)
+        assert invalid.status_code == 400, bad_changes
 
 
 async def test_standalone_event_can_be_renamed_moved_or_over_pending(server):

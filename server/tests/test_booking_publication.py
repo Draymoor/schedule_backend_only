@@ -1,5 +1,5 @@
 # Перенос mocks/booking-publication.test.ts.
-from .conftest import DEMO_DATE, login, publication_item, week_start
+from .conftest import DEMO_DATE, TOMORROW, login, publication_item, week_start
 
 ROUTE = '/api/organizer/bookings/publish'
 WEEK_QUERY = f'?weekStart={week_start(DEMO_DATE)}'
@@ -9,7 +9,7 @@ STUDY = publication_item({'id': 'study-group', 'date': DEMO_DATE, 'roomId': 'a10
 PRESENTATION = publication_item({'id': 'presentation', 'date': DEMO_DATE, 'roomId': 'b202',
                                  'title': 'Подготовка к выступлению', 'startTime': '18:00',
                                  'endTime': '19:00'})
-NEXT_DAY = publication_item({'id': 'late-project', 'date': __import__('server.seed', fromlist=['TOMORROW']).TOMORROW,
+NEXT_DAY = publication_item({'id': 'late-project', 'date': TOMORROW,
                              'roomId': 'b201', 'title': 'Работа над проектом',
                              'startTime': '22:00', 'endTime': '24:00'})
 MOVED_STUDY = {**STUDY, 'placement': {**STUDY['placement'], 'roomId': 'b201',

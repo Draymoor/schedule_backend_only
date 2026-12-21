@@ -86,6 +86,8 @@ def edit(db: Session, user: User, booking_id: str, body) -> dict:
     if booking.status != 'pending':
         raise ApiError(409, 'Изменить можно только заявку на согласовании')
 
+    if not isinstance(body, dict):
+        raise ApiError(400, 'Body must be an object')
     clean, error = validate_slot(body, need_title=True)
     if error:
         raise ApiError(400, error)
@@ -93,7 +95,7 @@ def edit(db: Session, user: User, booking_id: str, body) -> dict:
     if clean['roomId'] not in room_ids:
         raise ApiError(400, 'Аудитория не найдена')
 
-    booking.date = clean['date']
+    booking.date = schedule.parse_date(clean['date'])
     booking.room_id = clean['roomId']
     booking.title = clean['title']
     booking.start_time = clean['startTime']
@@ -108,14 +110,12 @@ def withdraw(db: Session, user: User, booking_id: str, body) -> dict:
         raise ApiError(404, 'Заявка не найдена')
     if booking.status != 'pending':
         raise ApiError(409, 'Отозвать можно только заявку на согласовании')
-    if not isinstance(body, dict) or 'original' not in body:
-        raise ApiError(400, 'original is required')
+    if not isinstance(body, dict):
+        raise ApiError(400, 'Body must be an object')
 
-    original, error = validate_slot(body['original'], need_title=True)
-    if error:
-        raise ApiError(400, error)
     current = schedule.booking_dict(booking)
-    if _fields_changed(current, original):
+    original = body.get('original')
+    if _fields_changed(current, original if isinstance(original, dict) else {}):
         raise ApiError(409, 'Заявка изменилась. Обновите список заявок.')
 
     booking.status = 'cancelled'

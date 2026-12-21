@@ -1,4 +1,3 @@
-# Перенос mocks/session.test.ts.
 from .conftest import DEMO_DATE, TEST_DATABASE_URL, TOMORROW, Server, login, week_start
 
 DEMO_WEEK = week_start(DEMO_DATE)
@@ -93,8 +92,6 @@ async def test_login_rotates_session_without_affecting_other_browsers(server):
 
 
 async def test_new_instance_does_not_accept_previous_sessions(server, tmp_path):
-    # Сессии хранятся в БД; чистая копия БД имитирует «новый процесс»: cookie
-    # старой сессии указывают на удалённые строки, поэтому ответ — гость.
     from server.app.main import create_app
     from server.seed import seed_all
     from .conftest import Server, clear_database

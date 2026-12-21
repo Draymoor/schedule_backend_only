@@ -16,6 +16,16 @@ cd ..
 .venv/Scripts/python -m uvicorn server.app.main:app --port 3001
 ```
 
+После `pip install -e .` доступны CLI-команды (из корня проекта, url берётся из `DATABASE_URL`):
+
+```bash
+.venv/Scripts/schedule-db-upgrade     # alembic upgrade head
+.venv/Scripts/schedule-db-downgrade   # alembic downgrade base
+.venv/Scripts/schedule-db-revision    # alembic revision --autogenerate
+.venv/Scripts/schedule-serve          # uvicorn server.app.main:app
+.venv/Scripts/schedule-seed           # демо-данные
+```
+
 Переменные окружения:
 
 - `DATABASE_URL` — строка подключения SQLAlchemy. По умолчанию

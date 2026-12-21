@@ -1,4 +1,3 @@
-# Перенос mocks/server.test.ts (демо-данные на Sunday, January 3 in Moscow).
 import pytest
 
 from .conftest import TEST_DATABASE_URL, Server, login
@@ -10,7 +9,6 @@ WEEK_LATER = '2027-01-11'
 
 @pytest.fixture
 async def frozen_server(fresh_app):
-    # Сид с demoDate = 2027-01-03 (Sunday), как в server.test.ts.
     from server.seed import seed_all
     app = fresh_app
     with app.state.Session() as db:
@@ -33,6 +31,7 @@ async def test_schedule_is_public_and_week_includes_sunday(frozen_server):
     assert sorted(schedule.keys()) == ['events', 'rooms']
     assert len(schedule['rooms']) == 4
     assert len(schedule['events']) == 5
+    assert (await frozen_server.get(f'/api/schedule?weekStart={WEEK_PREVIOUS}&weekStart={WEEK_PREVIOUS}')).status_code == 400
     assert all(event['date'] == '2027-01-03' for event in schedule['events'])
     assert all(any(room['id'] == event['roomId'] for room in schedule['rooms']) for event in schedule['events'])
 
