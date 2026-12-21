@@ -7,10 +7,16 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
 
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 
+TEST_DATABASE_URL = os.environ.get('DATABASE_TEST_URL')
+if not TEST_DATABASE_URL:
+    pytest.exit('DATABASE_TEST_URL обязателен: тесты полностью чистят БД', returncode=2)
+if TEST_DATABASE_URL == os.environ.get(
+        'DATABASE_URL', 'postgresql+psycopg://postgres@127.0.0.1:5432/schedule'):
+    pytest.exit('DATABASE_TEST_URL не должен совпадать с DATABASE_URL', returncode=2)
+
 from server.app.main import create_app  # noqa: E402
 from server.seed import DEMO_DATE, TOMORROW  # noqa: E402
 
-from server.app.config import DATABASE_TEST_URL as TEST_DATABASE_URL
 
 @pytest.fixture
 def migrated_app():
@@ -44,6 +50,8 @@ def shift_date(value: str, days: int) -> str:
 
 def clear_database(app):
     # Полная очистка таблиц: сид в fixtures каждого теста создаёт данные заново.
+    if app.state.engine.url.database is None:  # SQLite in-memory: таблицы уже чистые
+        return
     import server.app.models as models
     with app.state.Session() as db:
         db.query(models.OrganizerEventMove).delete()

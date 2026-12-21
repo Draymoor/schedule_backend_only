@@ -15,6 +15,7 @@ def submit(db: Session, user: User, body) -> dict:
     if not isinstance(request_id, str) or not request_id.strip():
         raise ApiError(400, 'Укажите идентификатор запроса')
 
+    schedule.acquire_lock(db)
     previous = db.get(UserSubmission, {'user_id': user.id, 'request_id': request_id})
     if previous is not None:
         if previous.body_json == body:
@@ -49,7 +50,9 @@ def submit(db: Session, user: User, body) -> dict:
     bookings: list[dict] = []
     conflicts: list[dict] = []
     for slot in slots:
-        clean, error = validate_slot({**(slot or {}), 'title': title}, need_title=True)
+        if not isinstance(slot, dict):
+            raise ApiError(400, 'Некорректный интервал')
+        clean, error = validate_slot({**slot, 'title': title}, need_title=True)
         if error:
             raise ApiError(400, error)
         if clean['roomId'] not in room_ids:
@@ -80,7 +83,7 @@ def submit(db: Session, user: User, body) -> dict:
 
 
 def edit(db: Session, user: User, booking_id: str, body) -> dict:
-    booking = db.get(Booking, booking_id)
+    booking = schedule.lock_row(db, Booking, booking_id)
     if booking is None or booking.user_id != user.id:
         raise ApiError(404, 'Заявка не найдена')
     if booking.status != 'pending':
@@ -105,7 +108,7 @@ def edit(db: Session, user: User, booking_id: str, body) -> dict:
 
 
 def withdraw(db: Session, user: User, booking_id: str, body) -> dict:
-    booking = db.get(Booking, booking_id)
+    booking = schedule.lock_row(db, Booking, booking_id)
     if booking is None or booking.user_id != user.id:
         raise ApiError(404, 'Заявка не найдена')
     if booking.status != 'pending':

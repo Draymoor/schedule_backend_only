@@ -1,4 +1,3 @@
-# Перенос mocks/organizer-bookings.test.ts.
 import pytest
 
 from .conftest import DEMO_DATE, TEST_DATABASE_URL, Server, login, shift_date, week_start

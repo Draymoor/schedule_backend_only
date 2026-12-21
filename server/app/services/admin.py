@@ -4,8 +4,10 @@ import uuid
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import Booking, Event, Room, User
+from ..models import Booking, Event, Room, Session as SessionRow, User
 from ..validation import ApiError
+
+LAST_ADMIN_MESSAGE = 'Нельзя удалить последнего активного администратора'
 
 
 def rooms_list(db: Session) -> list[dict]:
@@ -82,9 +84,6 @@ def user_create(db: Session, body) -> dict:
 
 
 def user_update(db: Session, user_id: str, body) -> dict:
-    user = db.get(User, user_id)
-    if user is None:
-        raise ApiError(404, 'Пользователь не найден')
     if not isinstance(body, dict):
         raise ApiError(400, 'Body must be an object')
     db.get(User, user_id, with_for_update=True)
@@ -109,17 +108,24 @@ def user_update(db: Session, user_id: str, body) -> dict:
         user.role = body['role']
     if 'blocked' in body:
         user.blocked = body['blocked']
+        if user.blocked:
+            # Блокировка отзывает все активные сессии пользователя.
+            db.query(SessionRow).filter(SessionRow.user_id == user.id).delete(
+                synchronize_session=False)
     db.commit()
     return _public(user)
 
 
 def user_delete(db: Session, user_id: str) -> None:
-    user = db.get(User, user_id)
+    user = db.get(User, user_id, with_for_update=True)
     if user is None:
         raise ApiError(404, 'Пользователь не найден')
     if user.role == 'admin' and not user.blocked:
         active_admins = db.query(User).filter(User.role == 'admin', User.blocked.is_(False)).count()
         if active_admins <= 1:
-            raise ApiError(409, 'Нельзя удалить последнего активного администратора')
+            raise ApiError(409, LAST_ADMIN_MESSAGE)
+    if db.query(Booking).filter(Booking.user_id == user_id).count() or \
+            db.query(Event).filter(Event.owner_id == user_id).count():
+        raise ApiError(409, 'У пользователя есть мероприятия или заявки')
     db.delete(user)
     db.commit()

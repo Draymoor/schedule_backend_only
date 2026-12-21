@@ -62,6 +62,7 @@ def create(db: Session, organizer: User, body) -> dict:
     if not isinstance(responsible_id, str) or not responsible_id.strip():
         raise ApiError(400, 'Укажите ответственного')
 
+    schedule.acquire_lock(db)
     previous = db.get(OrganizerEventCreation, {'organizer_id': organizer.id, 'request_id': request_id})
     if previous is not None:
         if previous.body_json == body:
@@ -91,7 +92,7 @@ def create(db: Session, organizer: User, body) -> dict:
 
 
 def edit(db: Session, event_id: str, body) -> dict:
-    event = db.get(Event, event_id)
+    event = schedule.lock_row(db, Event, event_id)
     if event is None:
         raise ApiError(404, 'Мероприятие не найдено')
     if not isinstance(body, dict):
@@ -122,6 +123,7 @@ def move(db: Session, organizer: User, body) -> dict:
     request_id, items = _parse_batch(
         db, body, 'Укажите идентификатор мероприятия', 'Укажите хотя бы одно мероприятие')
 
+    schedule.acquire_lock(db)
     previous = db.get(OrganizerEventMove, {'organizer_id': organizer.id, 'request_id': request_id})
     if previous is not None:
         if previous.body_json == body:
@@ -158,7 +160,7 @@ def move(db: Session, organizer: User, body) -> dict:
 
 
 def cancel(db: Session, event_id: str, body) -> dict:
-    event = db.get(Event, event_id)
+    event = schedule.lock_row(db, Event, event_id)
     if event is None:
         raise ApiError(404, 'Мероприятие не найдено')
     if not isinstance(body, dict) or 'original' not in body:

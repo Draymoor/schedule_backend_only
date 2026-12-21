@@ -43,6 +43,13 @@ def create_app(database_url: str | None = None, seed: bool = False,
             raw = await request.body()
             if len(raw) > MAX_BODY_BYTES:
                 return JSONResponse({'message': 'Тело запроса слишком большое'}, status_code=413)
+            # CSRF: изменяющий запрос с чужого Origin запрещён; Origin отсутствует - разрешён (curl, сервер-сервер).
+            origin = request.headers.get('origin')
+            if origin is not None and origin not in CORS_ORIGINS:
+                return JSONResponse({'message': 'Origin не разрешён'}, status_code=403)
+            content_type = request.headers.get('content-type', '').split(';')[0].strip()
+            if raw and content_type not in ('', 'application/json'):
+                return JSONResponse({'message': 'Ожидается application/json'}, status_code=415)
             if raw:
                 try:
                     request.state.json_body = json.loads(raw)

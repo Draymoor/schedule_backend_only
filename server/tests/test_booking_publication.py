@@ -1,4 +1,3 @@
-# Перенос mocks/booking-publication.test.ts.
 from .conftest import DEMO_DATE, TOMORROW, login, publication_item, week_start
 
 ROUTE = '/api/organizer/bookings/publish'

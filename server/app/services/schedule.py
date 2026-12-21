@@ -1,4 +1,7 @@
 # Словари событий и заявок, общие операции над ними.
+import zlib
+
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..models import Booking, Event, User
@@ -43,6 +46,20 @@ def booking_dict(booking: Booking) -> dict:
     if booking.replaces_event_id is not None:
         data['replacesEventId'] = booking.replaces_event_id
     return data
+
+
+def lock_row(db: Session, model, row_id: str):
+    # Блокировка строки: subsequent read sees the committed state.
+    return db.query(model).filter(model.id == row_id).with_for_update(
+    ).populate_existing().one_or_none()
+
+
+# Advisory-локи сериализуют конкурентные операции расписания на одну транзакцию.
+_LOCK_KEY = zlib.crc32(b'schedule')
+
+
+def acquire_lock(db: Session) -> None:
+    db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': _LOCK_KEY})
 
 
 def find_booking(db: Session, booking_id: str):

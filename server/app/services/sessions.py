@@ -16,7 +16,10 @@ def current_user(request, db) -> User | None:
     row = db.get(SessionRow, session_id)
     if row is None:
         return None
-    return db.get(User, row.user_id)
+    user = db.get(User, row.user_id)
+    if user is None or user.blocked:
+        return None
+    return user
 
 
 def login(db: Session, user: User) -> str:

@@ -19,10 +19,10 @@ def incoming(db: Session, week: str) -> list[dict]:
 
 
 def placement(db: Session, booking_id: str, body) -> dict:
-    found = schedule.find_booking(db, booking_id)
-    if found is None:
+    booking = schedule.lock_row(db, Booking, booking_id)
+    if booking is None:
         raise ApiError(404, 'Заявка не найдена')
-    booking, applicant_name = found
+    applicant_name = db.get(User, booking.user_id).name
     if booking.status != 'pending':
         raise ApiError(409, 'Перенести можно только заявку на согласовании')
 
@@ -52,10 +52,9 @@ def placement(db: Session, booking_id: str, body) -> dict:
 
 
 def reject(db: Session, booking_id: str, body) -> dict:
-    found = schedule.find_booking(db, booking_id)
-    if found is None:
+    booking = schedule.lock_row(db, Booking, booking_id)
+    if booking is None:
         raise ApiError(404, 'Заявка не найдена')
-    booking = found[0]
     if booking.status != 'pending':
         raise ApiError(409, 'Отклонить можно только заявку на согласовании')
     if not isinstance(body, dict) or 'original' not in body:
@@ -77,6 +76,7 @@ def publish(db: Session, organizer: User, body) -> dict:
     request_id, items = events._parse_batch(
         db, body, 'Укажите идентификатор заявки', 'Укажите хотя бы одну заявку')
 
+    schedule.acquire_lock(db)
     previous = db.get(UserPublication, {'user_id': organizer.id, 'request_id': request_id})
     if previous is not None:
         if previous.body_json == body:
