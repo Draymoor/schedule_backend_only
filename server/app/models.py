@@ -103,6 +103,8 @@ class Booking(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'))
     event_id: Mapped[str | None] = mapped_column(
         ForeignKey('events.id', ondelete='SET NULL'), nullable=True)
+    # Без FK: исходное событие может быть удалено, ссылка сохраняется для
+    # staleness-проверки publish (snapshot + replacesEventId).
     replaces_event_id: Mapped[str | None] = mapped_column(String, nullable=True)
     date: Mapped[Date] = mapped_column(ISODate)
     room_id: Mapped[str] = mapped_column(ForeignKey('rooms.id', ondelete='RESTRICT'))
