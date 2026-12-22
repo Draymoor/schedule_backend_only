@@ -71,13 +71,12 @@ def upgrade() -> None:
     rebuild_fk('bookings', 'user_id', 'users', 'CASCADE')
     rebuild_fk('events', 'owner_id', 'users', 'SET NULL')
     rebuild_fk('bookings', 'event_id', 'events', 'SET NULL')
-    rebuild_fk('bookings', 'replaces_event_id', 'events', 'SET NULL')
     rebuild_fk('bookings', 'room_id', 'rooms', 'RESTRICT')
     rebuild_fk('events', 'room_id', 'rooms', 'RESTRICT')
 
 
 def downgrade() -> None:
-    for table, column in [('bookings', 'replaces_event_id'), ('bookings', 'event_id'),
+    for table, column in [('bookings', 'event_id'),
                           ('sessions', 'user_id'), ('user_submissions', 'user_id'),
                           ('user_publications', 'user_id'),
                           ('organizer_event_creations', 'organizer_id'),

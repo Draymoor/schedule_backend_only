@@ -1,4 +1,8 @@
+from datetime import datetime, timedelta, timezone
+
 from .conftest import DEMO_DATE, TEST_DATABASE_URL, TOMORROW, Server, login, week_start
+from server.app.models import Session as SessionRow
+from server.app.services import sessions
 
 DEMO_WEEK = week_start(DEMO_DATE)
 BOOKINGS_URL = f'/api/me/bookings?weekStart={DEMO_WEEK}'
@@ -79,6 +83,52 @@ async def test_logout_clears_cookie_and_revokes_session(server):
     bookings = await server.get(BOOKINGS_URL, cookies=cookies)
     assert bookings.status_code == 401
     assert (await server.post('/api/logout')).status_code == 200
+
+
+async def test_expired_session_is_revoked_and_purged(server):
+    _, cookies = await _login(server, 'anna')
+    # Сессия «старая»: создаётся дальше порога просрочки.
+    old = datetime.now(timezone.utc) - timedelta(minutes=sessions.SESSION_TTL_MINUTES + 5)
+    with server.app.state.Session() as db:
+        db.query(SessionRow).update({'created_at': old})
+        db.commit()
+
+    assert (await server.get('/api/session', cookies=cookies)).json() == {'user': None}
+    with server.app.state.Session() as db:
+        assert db.query(SessionRow).filter(SessionRow.user_id == 'anna').count() == 0
+
+    # Просроченная чужая сессия вычищается при следующем входе.
+    with server.app.state.Session() as db:
+        db.add(SessionRow(id='stale-other', user_id='ivan', created_at=old))
+        db.commit()
+    await _login(server, 'ivan')
+    with server.app.state.Session() as db:
+        assert db.query(SessionRow).filter(SessionRow.id == 'stale-other').count() == 0
+
+
+async def test_oversized_login_fields_rejected(server):
+    for payload in [{'login': 'a' * 65, 'password': 'anna123'},
+                    {'login': 'anna', 'password': 'x' * 73},
+                    {'login': 'anna', 'password': 'пароль' * 19}]:  # > 72 байт в UTF-8
+        response = await server.post('/api/login', json=payload)
+        assert response.status_code == 400
+        assert 'set-cookie' not in response.headers
+
+
+async def test_failed_logins_rate_limited(server, monkeypatch):
+    from server.app.services import sessions
+
+    monkeypatch.setattr(sessions, 'LOGIN_MAX_ATTEMPTS', 3)
+    for _ in range(3):
+        response = await server.post('/api/login', json={'login': 'anna', 'password': 'wrong'})
+        assert response.status_code == 401
+    limited = await server.post('/api/login', json={'login': 'anna', 'password': 'anna123'})
+    assert limited.status_code == 429
+    assert 'set-cookie' not in limited.headers
+    # После успешного сброса лимита в новом окне — снова можно войти.
+    sessions._login_attempts.clear()
+    ok = await server.post('/api/login', json={'login': 'anna', 'password': 'anna123'})
+    assert ok.status_code == 200
 
 
 async def test_login_rotates_session_without_affecting_other_browsers(server):

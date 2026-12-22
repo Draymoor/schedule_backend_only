@@ -2,7 +2,8 @@
 # бизнес-правила (пересечения, staleness, роли) остаются в сервисах.
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic_core import PydanticUndefined
 
 # Поля тела приходят из request.state.json_body (миддварь читает поток один раз);
 # типы намеренно мягкие: нестрогие значения даёт 400 с русским сообщением сервиса.
@@ -172,13 +173,20 @@ class BookingOut(Out):
     startTime: str
     endTime: str
     status: str
+    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    # Pydantic не исключает null-поля вложенных моделей, поэтому сериализуем в JSON
+    # и обратно: в Python-режиме ключи с null остаются, в JSON-режиме - исчезают.
     eventId: str | None = None
     replacesEventId: str | None = None
-    applicantName: str | None = None
+
+    def model_dump(self, **kwargs):
+        kwargs.setdefault('exclude_none', True)
+        data = super().model_dump(**kwargs)
+        return {key: value for key, value in data.items() if value is not None}
 
 
 class IncomingOut(BookingOut):
-    pass
+    applicantName: str | None = None
 
 
 class ScheduleOut(Out):
@@ -206,8 +214,32 @@ class BookingSubmitOut(Out):
 
 
 class BookingDetailOut(Out):
+    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
     booking: BookingOut
     rooms: list[RoomOut]
+
+    def model_dump(self, *, exclude_none=True, **kwargs):
+        kwargs['exclude_none'] = True
+        data = super().model_dump(**kwargs)
+        if isinstance(data.get('booking'), dict):
+            data['booking'] = {k: v for k, v in data['booking'].items() if v is not None}
+        return data
+
+
+class UserBookingsOut(Out):
+    # Список заявок без weekStart: /api/me/bookings -> {bookings, rooms}.
+    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    bookings: list[BookingOut]
+    rooms: list[RoomOut]
+
+    def model_dump(self, *, exclude_none=True, **kwargs):
+        kwargs['exclude_none'] = True
+        data = super().model_dump(**kwargs)
+        data['bookings'] = [
+            {k: v for k, v in item.items() if v is not None}
+            for item in data.get('bookings', [])
+        ]
+        return data
 
 
 class CountOut(Out):
@@ -225,6 +257,10 @@ class IdOut(Out):
 
 class BatchOut(Out):
     movedCount: int
+
+
+class ErrorOut(BaseModel):
+    message: str
 
 
 class HealthOut(Out):

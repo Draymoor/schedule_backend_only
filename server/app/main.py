@@ -40,9 +40,15 @@ def create_app(database_url: str | None = None, seed: bool = False,
     async def request_limits(request: Request, call_next):
         request.state.json_body = None
         if request.method in ('POST', 'PATCH', 'PUT', 'DELETE'):
-            raw = await request.body()
-            if len(raw) > MAX_BODY_BYTES:
-                return JSONResponse({'message': 'Тело запроса слишком большое'}, status_code=413)
+            # Поточное чтение с жёстким порогом: превышение обрывается до полной загрузки в память.
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_BODY_BYTES:
+                    return JSONResponse({'message': 'Тело запроса слишком большое'}, status_code=413)
+                chunks.append(chunk)
+            raw = b''.join(chunks)
             # CSRF: изменяющий запрос с чужого Origin запрещён; Origin отсутствует - разрешён (curl, сервер-сервер).
             origin = request.headers.get('origin')
             if origin is not None and origin not in CORS_ORIGINS:
@@ -65,8 +71,13 @@ def create_app(database_url: str | None = None, seed: bool = False,
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(request: Request, exc: RequestValidationError):
-        # Pydantic-проверка формы тела: в том же формате, что и ApiError: {"message": detail}.
-        first = exc.errors()[0] if exc.errors() else {}
+        # Pydantic-проверка формы тела и query: в том же формате, что и ApiError: {"message": detail}.
+        errors = exc.errors()
+        first = errors[0] if errors else {}
+        loc = first.get('loc', ())
+        # Ошибки query-параметров обрабатываются в _check_week_query (единый контракт 400/401).
+        if loc and loc[0] == 'query':
+            raise HTTPException(status_code=400, detail='Некорректные параметры запроса')
         detail = first.get('msg', 'Некорректные данные запроса')
         return JSONResponse({'message': detail}, status_code=400)
 

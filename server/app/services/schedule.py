@@ -45,7 +45,8 @@ def booking_dict(booking: Booking) -> dict:
         data['eventId'] = booking.event_id
     if booking.replaces_event_id is not None:
         data['replacesEventId'] = booking.replaces_event_id
-    return data
+    # Контракт: поля eventId/replacesEventId присутствуют только при непустом значении.
+    return {key: value for key, value in data.items() if value is not None}
 
 
 def lock_row(db: Session, model, row_id: str):

@@ -29,7 +29,15 @@ def _out(model, status_code=200):
     return JSONResponse(model.model_dump(exclude_none=True), status_code=status_code)
 
 
-router = APIRouter()
+router = APIRouter(
+    responses={
+        400: {'model': schemas.ErrorOut, 'description': 'Некорректный запрос'},
+        401: {'model': schemas.ErrorOut, 'description': 'Не авторизован'},
+        403: {'model': schemas.ErrorOut, 'description': 'Недостаточно прав'},
+        404: {'model': schemas.ErrorOut, 'description': 'Не найдено'},
+        409: {'model': schemas.ErrorOut, 'description': 'Конфликт состояния'},
+    },
+)
 
 
 def _query(request: Request) -> list[tuple[str, str]]:
@@ -101,14 +109,14 @@ def verify_api_version(request: Request) -> None:
         raise ApiError(400, 'Несовпадение версий API')
 
 
-def _require_user(request: Request, db: Session):
+def _require_user(request: Request, db: Session) -> User:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа нужно войти')
     return user
 
 
-def _require_organizer(request: Request, db: Session):
+def _require_organizer(request: Request, db: Session) -> User:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа нужно войти')
@@ -117,7 +125,7 @@ def _require_organizer(request: Request, db: Session):
     return user
 
 
-def _require_admin(request: Request, db: Session):
+def _require_admin(request: Request, db: Session) -> User:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа нужно войти')
@@ -133,19 +141,24 @@ def _session_response(user) -> schemas.SessionOut:
 
 @router.get('/api/session', response_model=schemas.SessionOut,
             dependencies=[Depends(verify_api_version)])
-def get_session_route(request: Request, db: Session = Depends(get_session)):
+def get_session_route(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     return _out(_session_response(sessions.current_user(request, db)))
 
 
 @router.post('/api/login', response_model=schemas.SessionOut,
              dependencies=[Depends(verify_api_version)])
-def login_route(request: Request, response: Response, db: Session = Depends(get_session)):
+def login_route(request: Request, response: Response,
+                db: Session = Depends(get_session)) -> JSONResponse:
     body = _body(request, schemas.LoginIn)
     sessions.check_login_schema(body)
+    client_ip = request.client.host if request.client else 'unknown'
+    sessions.check_login_rate(client_ip)
     user = db.query(User).filter(User.login == body.get('login')).first()
     if user is None or user.blocked or not bcrypt.checkpw(
             (body.get('password') or '').encode(), user.password_hash.encode()):
+        sessions.record_failed_login(client_ip)
         return JSONResponse({'message': 'Неверный логин или пароль'}, status_code=401)
+    sessions.clear_failed_logins(client_ip)
     session_id = sessions.login(db, user)
     response = JSONResponse(_session_response(user).model_dump())
     response.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite='lax',
@@ -155,7 +168,8 @@ def login_route(request: Request, response: Response, db: Session = Depends(get_
 
 @router.post('/api/logout', response_model=schemas.SessionOut,
              dependencies=[Depends(verify_api_version)])
-def logout_route(request: Request, response: Response, db: Session = Depends(get_session)):
+def logout_route(request: Request, response: Response,
+                 db: Session = Depends(get_session)) -> JSONResponse:
     logout(db, request.cookies.get(SESSION_COOKIE))
     response = JSONResponse(schemas.SessionOut(user=None).model_dump())
     response.set_cookie(SESSION_COOKIE, '', httponly=True, samesite='lax', path='/',
@@ -165,7 +179,7 @@ def logout_route(request: Request, response: Response, db: Session = Depends(get
 
 @router.get('/api/schedule', response_model=schemas.ScheduleOut,
             dependencies=[Depends(verify_api_version)])
-def schedule_route(request: Request, db: Session = Depends(get_session)):
+def schedule_route(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     week = _check_week_query(request, required=True)
     rooms = [{'id': room.id, 'name': room.name} for room in db.query(Room).order_by(Room.id).all()]
     events_list = [event_dict(event) for event in db.query(Event).order_by(Event.id).all()]
@@ -183,8 +197,10 @@ def _week_start(value) -> str:
 
 # Контракт /api/me/bookings не меняется (решение пользователя): формы разные —
 # список без weekStart: {bookings, rooms}; список с weekStart: список заявок.
-@router.get('/api/me/bookings', dependencies=[Depends(verify_api_version)])
-def me_bookings_list(request: Request, db: Session = Depends(get_session)):
+@router.get('/api/me/bookings', response_model=schemas.UserBookingsOut,
+            dependencies=[Depends(verify_api_version)])
+def me_bookings_list(request: Request, week_start: str | None = None,
+                     db: Session = Depends(get_session)) -> JSONResponse:
     user = _require_user(request, db)
     week = _check_week_query(request, required=False)
     bookings_list = db.query(Booking)\
@@ -192,21 +208,26 @@ def me_bookings_list(request: Request, db: Session = Depends(get_session)):
         .order_by(Booking.date, Booking.id).all()
     if week is None:
         rooms = [{'id': room.id, 'name': room.name} for room in db.query(Room).order_by(Room.id).all()]
-        return {'bookings': [booking_dict(booking) for booking in bookings_list], 'rooms': rooms}
-    return [booking_dict(booking) for booking in bookings_list if _week_start(booking.date) == week]
+        return JSONResponse({'bookings': [booking_dict(booking) for booking in bookings_list],
+                             'rooms': rooms})
+    return JSONResponse([booking_dict(booking) for booking in bookings_list
+                         if _week_start(booking.date) == week])
 
 
 @router.post('/api/me/bookings', status_code=201,
+             response_model=schemas.BookingSubmitOut,
              dependencies=[Depends(verify_api_version)])
-def me_bookings_submit(request: Request, db: Session = Depends(get_session)):
+def me_bookings_submit(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     user = _require_user(request, db)
     body = _body(request, schemas.BookingSubmitIn)
     return _out(bookings.submit(db, user, body), status_code=201)
 
 
 @router.get('/api/me/bookings/{booking_id}',
+            response_model=schemas.BookingDetailOut,
             dependencies=[Depends(verify_api_version)])
-def me_booking_detail(request: Request, booking_id: str, db: Session = Depends(get_session)):
+def me_booking_detail(request: Request, booking_id: str,
+                      db: Session = Depends(get_session)) -> JSONResponse:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа к заявке нужно войти')
@@ -217,9 +238,9 @@ def me_booking_detail(request: Request, booking_id: str, db: Session = Depends(g
     return {'booking': booking_dict(booking), 'rooms': rooms}
 
 
-@router.patch('/api/me/bookings/{booking_id}',
+@router.patch('/api/me/bookings/{booking_id}', response_model=schemas.BookingOut,
               dependencies=[Depends(verify_api_version)])
-def me_booking_edit(request: Request, booking_id: str, db: Session = Depends(get_session)):
+def me_booking_edit(request: Request, booking_id: str, db: Session = Depends(get_session)) -> JSONResponse:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа к заявке нужно войти')
@@ -228,8 +249,10 @@ def me_booking_edit(request: Request, booking_id: str, db: Session = Depends(get
 
 
 @router.post('/api/me/bookings/{booking_id}/withdraw',
+             response_model=schemas.BookingOut,
              dependencies=[Depends(verify_api_version)])
-def me_booking_withdraw(request: Request, booking_id: str, db: Session = Depends(get_session)):
+def me_booking_withdraw(request: Request, booking_id: str,
+                        db: Session = Depends(get_session)) -> JSONResponse:
     user = sessions.current_user(request, db)
     if not user:
         raise ApiError(401, 'Для доступа к заявке нужно войти')
@@ -240,7 +263,7 @@ def me_booking_withdraw(request: Request, booking_id: str, db: Session = Depends
 
 @router.post('/api/organizer/events', status_code=201, response_model=schemas.EventOut,
              dependencies=[Depends(verify_api_version)])
-def organizer_event_create(request: Request, db: Session = Depends(get_session)):
+def organizer_event_create(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     body = _body(request, schemas.EventCreateIn)
     return _out(schemas.EventOut.model_validate(
@@ -249,7 +272,7 @@ def organizer_event_create(request: Request, db: Session = Depends(get_session))
 
 @router.post('/api/organizer/events/move', response_model=schemas.BatchOut,
              dependencies=[Depends(verify_api_version)])
-def organizer_event_move(request: Request, db: Session = Depends(get_session)):
+def organizer_event_move(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     organizer = _require_organizer(request, db)
     body = _body(request, schemas.EventMoveIn)
     return _out(schemas.BatchOut.model_validate(events.move(db, organizer, body)))
@@ -257,7 +280,7 @@ def organizer_event_move(request: Request, db: Session = Depends(get_session)):
 
 @router.get('/api/events/{event_id}', response_model=schemas.EventOut,
             dependencies=[Depends(verify_api_version)])
-def event_detail(event_id: str, db: Session = Depends(get_session)):
+def event_detail(event_id: str, db: Session = Depends(get_session)) -> JSONResponse:
     event = db.get(Event, event_id)
     if event is None:
         raise ApiError(404, 'Мероприятие не найдено')
@@ -266,7 +289,8 @@ def event_detail(event_id: str, db: Session = Depends(get_session)):
 
 @router.patch('/api/organizer/events/{event_id}', response_model=schemas.EventOut,
               dependencies=[Depends(verify_api_version)])
-def organizer_event_edit(request: Request, event_id: str, db: Session = Depends(get_session)):
+def organizer_event_edit(request: Request, event_id: str,
+                         db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     body = _body(request, schemas.EventMoveIn)
     return _out(schemas.EventOut.model_validate(
@@ -275,7 +299,8 @@ def organizer_event_edit(request: Request, event_id: str, db: Session = Depends(
 
 @router.post('/api/organizer/events/{event_id}/cancel', response_model=schemas.IdOut,
              dependencies=[Depends(verify_api_version)])
-def organizer_event_cancel(request: Request, event_id: str, db: Session = Depends(get_session)):
+def organizer_event_cancel(request: Request, event_id: str,
+                           db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     body = _body(request, schemas.EventMoveIn)
     return _out(schemas.IdOut.model_validate(
@@ -284,7 +309,7 @@ def organizer_event_cancel(request: Request, event_id: str, db: Session = Depend
 
 @router.get('/api/organizer/bookings', response_model=list[schemas.IncomingOut],
             dependencies=[Depends(verify_api_version)])
-def organizer_bookings_list(request: Request, db: Session = Depends(get_session)):
+def organizer_bookings_list(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     week = _check_week_query(request, required=True)
     return _out([schemas.IncomingOut.model_validate(item)
@@ -293,14 +318,14 @@ def organizer_bookings_list(request: Request, db: Session = Depends(get_session)
 
 @router.get('/api/organizer/bookings/count', response_model=schemas.CountOut,
             dependencies=[Depends(verify_api_version)])
-def organizer_bookings_count(request: Request, db: Session = Depends(get_session)):
+def organizer_bookings_count(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     return _out(schemas.CountOut.model_validate({'count': pending_count(db)}))
 
 
 @router.post('/api/organizer/bookings/publish', response_model=schemas.PublishOut,
              dependencies=[Depends(verify_api_version)])
-def organizer_bookings_publish(request: Request, db: Session = Depends(get_session)):
+def organizer_bookings_publish(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     organizer = _require_organizer(request, db)
     body = _body(request, schemas.BatchIn)
     return _out(schemas.PublishOut.model_validate(
@@ -309,7 +334,8 @@ def organizer_bookings_publish(request: Request, db: Session = Depends(get_sessi
 
 @router.patch('/api/organizer/bookings/{booking_id}/placement', response_model=schemas.IncomingOut,
               dependencies=[Depends(verify_api_version)])
-def organizer_booking_placement(request: Request, booking_id: str, db: Session = Depends(get_session)):
+def organizer_booking_placement(request: Request, booking_id: str,
+                                db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     body = _body(request, schemas.PlacementIn)
     payload = None
@@ -323,25 +349,28 @@ def organizer_booking_placement(request: Request, booking_id: str, db: Session =
         publication.placement(db, booking_id, payload)))
 
 
-@router.post('/api/organizer/bookings/{booking_id}/reject',
+@router.post('/api/organizer/bookings/{booking_id}/reject', response_model=schemas.BookingOut,
              dependencies=[Depends(verify_api_version)])
-def organizer_booking_reject(request: Request, booking_id: str, db: Session = Depends(get_session)):
+def organizer_booking_reject(request: Request, booking_id: str,
+                             db: Session = Depends(get_session)) -> JSONResponse:
     _require_organizer(request, db)
     body = _body(request, schemas.RejectIn)
     original = _slot(body.get('original')) if body else None
-    return _out(publication.reject(
-        db, booking_id, {'original': original} if original is not None else None))
+    return _out(schemas.BookingOut.model_validate(
+        publication.reject(
+            db, booking_id, {'original': original} if original is not None else None)))
 
 
-@router.get('/api/rooms', dependencies=[Depends(verify_api_version)])
-def rooms_list(request: Request, db: Session = Depends(get_session)):
+@router.get('/api/rooms', response_model=list[schemas.RoomOut],
+            dependencies=[Depends(verify_api_version)])
+def rooms_list(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
-    return admin.rooms_list(db)
+    return _out([schemas.RoomOut.model_validate(room) for room in admin.rooms_list(db)])
 
 
 @router.post('/api/rooms', status_code=201, response_model=schemas.RoomOut,
              dependencies=[Depends(verify_api_version)])
-def room_create(request: Request, db: Session = Depends(get_session)):
+def room_create(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
     return _out(schemas.RoomOut.model_validate(
         admin.room_create(db, _body(request, schemas.RoomIn))), status_code=201)
@@ -349,29 +378,30 @@ def room_create(request: Request, db: Session = Depends(get_session)):
 
 @router.patch('/api/rooms/{room_id}', response_model=schemas.RoomOut,
               dependencies=[Depends(verify_api_version)])
-def room_update(request: Request, room_id: str, db: Session = Depends(get_session)):
+def room_update(request: Request, room_id: str, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
     return _out(schemas.RoomOut.model_validate(
         admin.room_update(db, room_id, _body(request, schemas.RoomIn))))
 
 
-@router.delete('/api/rooms/{room_id}', dependencies=[Depends(verify_api_version)])
-def room_delete(request: Request, room_id: str, db: Session = Depends(get_session)):
+@router.delete('/api/rooms/{room_id}', status_code=204,
+               dependencies=[Depends(verify_api_version)])
+def room_delete(request: Request, room_id: str, db: Session = Depends(get_session)) -> Response:
     _require_admin(request, db)
     admin.room_delete(db, room_id)
-    return JSONResponse(None, status_code=204)
+    return Response(status_code=204)
 
 
 @router.get('/api/users', response_model=list[schemas.UserOut],
             dependencies=[Depends(verify_api_version)])
-def users_list(request: Request, db: Session = Depends(get_session)):
+def users_list(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
     return _out([schemas.UserOut.model_validate(user) for user in admin.users_list(db)])
 
 
 @router.post('/api/users', response_model=schemas.UserOut, status_code=201,
              dependencies=[Depends(verify_api_version)])
-def user_create(request: Request, db: Session = Depends(get_session)):
+def user_create(request: Request, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
     return _out(schemas.UserOut.model_validate(
         admin.user_create(db, _body(request, schemas.UserIn))), status_code=201)
@@ -379,24 +409,25 @@ def user_create(request: Request, db: Session = Depends(get_session)):
 
 @router.patch('/api/users/{user_id}', response_model=schemas.UserOut,
               dependencies=[Depends(verify_api_version)])
-def user_update(request: Request, user_id: str, db: Session = Depends(get_session)):
+def user_update(request: Request, user_id: str, db: Session = Depends(get_session)) -> JSONResponse:
     _require_admin(request, db)
     return _out(schemas.UserOut.model_validate(
         admin.user_update(db, user_id, _body(request, schemas.UserPatchIn))))
 
 
-@router.delete('/api/users/{user_id}', dependencies=[Depends(verify_api_version)])
-def user_delete(request: Request, user_id: str, db: Session = Depends(get_session)):
+@router.delete('/api/users/{user_id}', status_code=204,
+               dependencies=[Depends(verify_api_version)])
+def user_delete(request: Request, user_id: str, db: Session = Depends(get_session)) -> Response:
     _require_admin(request, db)
     admin.user_delete(db, user_id)
-    return JSONResponse(None, status_code=204)
+    return Response(status_code=204)
 
 
 @router.get('/api/health', response_model=schemas.HealthOut,
             dependencies=[Depends(verify_api_version)])
-def health(db: Session = Depends(get_session)):
+def health(db: Session = Depends(get_session)) -> JSONResponse:
     try:
         db.execute(text('SELECT 1'))
     except Exception:
         raise ApiError(503, 'База данных недоступна')
-    return {'status': 'ok', 'database': 'connected'}
+    return _out({'status': 'ok', 'database': 'connected'})
