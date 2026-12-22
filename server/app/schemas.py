@@ -3,7 +3,7 @@
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
-from pydantic_core import PydanticUndefined
+from pydantic_core import PydanticUndefined, PydanticOmit
 
 # Поля тела приходят из request.state.json_body (миддварь читает поток один раз);
 # типы намеренно мягкие: нестрогие значения даёт 400 с русским сообщением сервиса.
@@ -166,6 +166,9 @@ class EventOut(Out):
 
 
 class BookingOut(Out):
+    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    # Pydantic сериализует вложенные модели через Rust, минуя Python model_dump,
+    # поэтому сериализуем через JSON с exclude_none=True и парсим обратно.
     id: str
     date: str
     roomId: str
@@ -173,16 +176,14 @@ class BookingOut(Out):
     startTime: str
     endTime: str
     status: str
-    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
-    # Pydantic не исключает null-поля вложенных моделей, поэтому сериализуем в JSON
-    # и обратно: в Python-режиме ключи с null остаются, в JSON-режиме - исчезают.
     eventId: str | None = None
     replacesEventId: str | None = None
 
     def model_dump(self, **kwargs):
-        kwargs.setdefault('exclude_none', True)
-        data = super().model_dump(**kwargs)
-        return {key: value for key, value in data.items() if value is not None}
+        import json
+        kwargs['exclude_none'] = True
+        json_str = self.model_dump_json(**kwargs)
+        return json.loads(json_str)
 
 
 class IncomingOut(BookingOut):
@@ -215,31 +216,31 @@ class BookingSubmitOut(Out):
 
 class BookingDetailOut(Out):
     # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    # Pydantic сериализует вложенные модели через Rust, минуя Python model_dump,
+    # поэтому сериализуем через JSON с exclude_none=True и парсим обратно.
     booking: BookingOut
     rooms: list[RoomOut]
 
-    def model_dump(self, *, exclude_none=True, **kwargs):
+    def model_dump(self, **kwargs):
+        import json
         kwargs['exclude_none'] = True
-        data = super().model_dump(**kwargs)
-        if isinstance(data.get('booking'), dict):
-            data['booking'] = {k: v for k, v in data['booking'].items() if v is not None}
-        return data
+        json_str = self.model_dump_json(**kwargs)
+        return json.loads(json_str)
 
 
 class UserBookingsOut(Out):
     # Список заявок без weekStart: /api/me/bookings -> {bookings, rooms}.
     # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    # Pydantic сериализует вложенные модели через Rust, минуя Python model_dump,
+    # поэтому сериализуем через JSON с exclude_none=True и парсим обратно.
     bookings: list[BookingOut]
     rooms: list[RoomOut]
 
-    def model_dump(self, *, exclude_none=True, **kwargs):
+    def model_dump(self, **kwargs):
+        import json
         kwargs['exclude_none'] = True
-        data = super().model_dump(**kwargs)
-        data['bookings'] = [
-            {k: v for k, v in item.items() if v is not None}
-            for item in data.get('bookings', [])
-        ]
-        return data
+        json_str = self.model_dump_json(**kwargs)
+        return json.loads(json_str)
 
 
 class CountOut(Out):

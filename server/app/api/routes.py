@@ -235,7 +235,14 @@ def me_booking_detail(request: Request, booking_id: str,
     if booking is None or booking.user_id != user.id:
         raise ApiError(404, 'Заявка не найдена')
     rooms = [{'id': room.id, 'name': room.name} for room in db.query(Room).order_by(Room.id).all()]
-    return {'booking': booking_dict(booking), 'rooms': rooms}
+    # Контракт: eventId/replacesEventId присутствуют только при непустом значении.
+    # Pydantic сериализует вложенные модели через Rust, минуя Python model_dump,
+    # поэтому сериализуем через JSON с exclude_none=True и парсим обратно.
+    import json
+    detail = schemas.BookingDetailOut(
+        booking=schemas.BookingOut.model_validate(booking_dict(booking)),
+        rooms=[schemas.RoomOut.model_validate(r) for r in rooms])
+    return JSONResponse(json.loads(detail.model_dump_json(exclude_none=True)))
 
 
 @router.patch('/api/me/bookings/{booking_id}', response_model=schemas.BookingOut,
